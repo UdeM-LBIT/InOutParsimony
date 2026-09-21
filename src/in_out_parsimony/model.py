@@ -16,20 +16,10 @@ class Synteny:
     # Set of genes inside the node
     contents: Set[str] = frozenset()
 
-
-@dataclass(frozen=True, slots=True)
-class Gain(Synteny):
-    """Unary node representing the gain of a set of genes."""
-
-    # Set of genes gained from this node to its child
+    # Set of genes gained on the branch incoming to this node
     gained: Set[str] = frozenset()
 
-
-@dataclass(frozen=True, slots=True)
-class Loss(Synteny):
-    """Unary node representing the loss of a set of genes."""
-
-    # Set of genes lost from this node to its child
+    # Set of genes lost on the branch incoming to this node
     lost: Set[str] = frozenset()
 
 

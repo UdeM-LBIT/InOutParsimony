@@ -5,7 +5,7 @@ from functools import reduce
 from sowing import Node, traversal
 from sowing.indexed import IndexedTree
 
-from .model import Gain, Loss, Synteny
+from .model import Synteny
 from .signature import SplitInfo
 
 
@@ -89,7 +89,7 @@ def compute_lca_min(node: Node[Synteny, None]) -> IndexedTree[LcaMin, None]:
             lca=lca_below[assoc.name],
             lca_below=lca_below[assoc.name],
             min=min_contents[assoc.name],
-            min_loss=min_loss[assoc.name]
+            min_loss=min_loss[assoc.name],
         ),
         traversal.depth(node),
     )
@@ -166,15 +166,6 @@ def _resolve_events(
 
         match operator:
             case "leaf" | "split":
-                event = Synteny(
-                    name=info.name,
-                    contents=contents.get(info.name),
-                )
-
-            case "gain":
-                if info.size == 0:
-                    return cursor.replace(node=cursor.down().node)
-
                 below_contents = contents[info.name]
 
                 if lca_min[info.name].is_root():
@@ -182,28 +173,18 @@ def _resolve_events(
                 else:
                     above_contents = contents[lca_min[info.name].up().node.data.name]
 
-                gained = below_contents - above_contents
-                event = Gain(
+                event = Synteny(
                     name=info.name,
-                    contents=below_contents - gained,
-                    gained=gained,
+                    contents=contents.get(info.name),
+                    gained=below_contents - above_contents,
+                    lost=above_contents - below_contents,
                 )
+                return cursor.replace(node=cursor.node.replace(data=event))
 
-            case "loss":
-                if info.size == 0:
-                    return cursor.replace(node=cursor.down().node)
+            case "gain" | "loss":
+                return cursor.replace(node=cursor.down().node)
 
-                below_contents = contents[info.name]
-                above_contents = contents[lca_min[info.name].up().node.data.name]
-
-                lost = above_contents - below_contents
-                event = Loss(
-                    name=info.name,
-                    contents=above_contents,
-                    lost=lost,
-                )
-
-        return cursor.replace(node=cursor.node.replace(data=event))
+        return cursor
 
     return traversal.fold(present, traversal.depth(sol, preorder=False))
 

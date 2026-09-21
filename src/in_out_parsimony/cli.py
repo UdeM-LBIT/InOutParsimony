@@ -1,10 +1,12 @@
 import itertools
+import json
 import sys
 from argparse import ArgumentParser
 from collections import defaultdict
 from math import exp
 from random import Random
 
+from immutables import Map
 from padapto.circuit import enumerate_solutions, eval_inside, eval_outside, sample
 from padapto.evaluation import (
     additive,
@@ -18,9 +20,11 @@ from padapto.evaluation import (
 )
 from padapto.math import logaddexp
 from sowing import traversal
+from sowing.repr import newick
+from sowing.repr.json import TreeEncoder
 
 from .grammar import InOutParsimonyGrammar
-from .model import read_tree
+from .model import Synteny, read_tree
 from .process import compute_lca_min, resolve_solution, solution_cost
 from .signature import InOutParsimonySignature
 
@@ -70,12 +74,51 @@ def do_pareto(lca_min):
         )
 
 
+class _SolutionEncoder(TreeEncoder):
+    def default(self, value):
+        match value:
+            case Synteny(name, contents, gained, lost):
+                return {
+                    "name": name,
+                    "contents": tuple(sorted(contents)),
+                    "gained": tuple(sorted(gained)),
+                    "lost": tuple(sorted(lost)),
+                }
+
+        return super().default(value)
+
+
+def _present_solution(sol, lca_min, format: str) -> str:
+    resolved = resolve_solution(sol, lca_min)
+
+    match format:
+        case "ascii" | "nhx":
+            encoder = _SolutionEncoder()
+            mapped_attrs = traversal.map(
+                lambda node, *_: (Map(encoder.default(node)), None),
+                traversal.depth(resolved),
+            )
+
+            match format:
+                case "ascii":
+                    return str(mapped_attrs)
+
+                case "nhx":
+                    return newick.write(mapped_attrs)
+
+        case "json":
+            return json.dumps(resolved, cls=_SolutionEncoder)
+
+    raise ValueError("unknown solution format")
+
+
 def do_solutions_show(
     lca_min,
     costs,
     temperature,
     gen,
     sample_size,
+    format: str,
 ):
     """Extract and present solutions for an InOutParsimony instance."""
     counter = count(InOutParsimonySignature)
@@ -99,7 +142,7 @@ def do_solutions_show(
 
         for i, sol in zip(sample_range, enumerate_solutions(result.circ), strict=False):
             print(f"# solution no. {i + 1}, cost={solution_cost(sol, **costs)}")
-            print(resolve_solution(sol, lca_min))
+            print(_present_solution(sol, lca_min, format))
     else:
         circ = run_algorithm(tracer, lca_min)
         set_boltzmann = boltzmann(
@@ -109,7 +152,7 @@ def do_solutions_show(
         for i in sample_range:
             sol = sample(circ, gen, set_boltzmann, log_weights=True)
             print(f"# solution no. {i + 1}, cost={solution_cost(sol, **costs)}")
-            print(resolve_solution(sol, lca_min))
+            print(_present_solution(sol, lca_min, format))
 
 
 def do_solutions_tables(lca_min, costs):
@@ -326,6 +369,17 @@ def parse_args():
             "the sample size are neither 0 nor +inf) (default: 42)"
         ),
     )
+    show_parser.add_argument(
+        "-f",
+        "--format",
+        choices=["ascii", "nhx", "json"],
+        default="ascii",
+        help=(
+            "format in which the solutions are presented; ascii is a human-readable "
+            "multiline format, while nhx and json are two single-line formats intended "
+            "to be read by machines (default: ascii)"
+        ),
+    )
 
     tables_help = (
         "Show the internal dynamic programming tables resulting from running the "
@@ -371,6 +425,7 @@ def main():
                 options.temperature,
                 Random(options.seed),
                 options.count,
+                options.format,
             )
 
         if options.solutions == "tables":
