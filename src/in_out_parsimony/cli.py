@@ -1,6 +1,7 @@
 import itertools
 import json
 import sys
+import time
 from argparse import ArgumentParser
 from collections import defaultdict
 from math import exp
@@ -20,6 +21,7 @@ from padapto.evaluation import (
 )
 from padapto.math import logaddexp
 from sowing import traversal
+from sowing.indexed import IndexedTree
 from sowing.repr import newick
 from sowing.repr.json import TreeEncoder
 
@@ -193,10 +195,13 @@ def do_solutions_tables(lca_min, costs):
         print()
 
 
-def do_solutions_avg(lca_min, costs, temperature):
+def do_solutions_avg(input_tree, lca_min, costs, temperature):
     """Compute the average content size at each node for an InOutParsimony instance."""
     if temperature == 0:
-        temperature = sys.float_info.epsilon
+        # temperature = sys.float_info.epsilon
+        temperature = 1e-8
+
+    start_time = time.time()
 
     tracer = trace(InOutParsimonySignature)
     circ = run_algorithm(tracer, lca_min)
@@ -235,18 +240,42 @@ def do_solutions_avg(lca_min, costs, temperature):
             stats[info.name]["in_left"].add(info.in_left, prob)
             stats[info.name]["in_right"].add(info.in_right, prob)
 
+    input_tree_idx = IndexedTree(input_tree)
+    recoverable_families = lca_min.root.data.lca_below
+    total_delta = 0
+    total_delta_recoverable = 0
+
+    def rel_error(a, b):
+        if a == 0 and b == 0:
+            return 0
+        return 2 * abs(a - b) / (abs(a) + abs(b))
+
     for name in stats:
-        gain_exp = stats[name]["gain"].expected()
-        loss_exp = stats[name]["loss"].expected()
         out_exp = stats[name]["out"].expected()
         in_left_exp = stats[name]["in_left"].expected()
         in_right_exp = stats[name]["in_right"].expected()
+
         size = len(lca_min[name].node.data.min) + out_exp + in_left_exp + in_right_exp
-        print(name)
-        print(f"loss={loss_exp:.6f}")
-        print(f"gain={gain_exp:.6f}")
-        print(f"size={size:.6f}")
-        print()
+
+        real_set = input_tree_idx[name].node.data.contents
+        real_size = len(real_set)
+        recoverable_size = len(real_set & recoverable_families)
+
+        total_delta += rel_error(size, real_size)
+        total_delta_recoverable += rel_error(size, recoverable_size)
+
+    tree_size = len(stats)
+    total_delta /= tree_size
+    total_delta_recoverable /= tree_size
+
+    end_time = time.time()
+    elapsed_time = end_time - start_time
+
+    print(f"{tree_size=}")
+    print(f"recoverable_families={len(recoverable_families)}")
+    print(f"delta={total_delta}")
+    print(f"delta_recoverable={total_delta_recoverable}")
+    print(f"{elapsed_time=}")
 
 
 def parse_args():
@@ -432,4 +461,4 @@ def main():
             do_solutions_tables(lca_min, costs)
 
         if options.solutions == "avg":
-            do_solutions_avg(lca_min, costs, options.temperature)
+            do_solutions_avg(input_tree, lca_min, costs, options.temperature)
